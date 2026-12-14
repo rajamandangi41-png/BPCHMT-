@@ -544,3 +544,94 @@ test('11: Admin UI WhatsApp Cloud API settings storage, token redaction, and tes
     await ctx.close();
   }
 });
+
+test('12: Free Telegram Bot automated delivery, auto-detect chat, retry, and duplicate protection', async () => {
+  const tgCalls = [];
+  const mockFetch = async (url, options) => {
+    if (url.includes('/getUpdates')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          result: [{ message: { chat: { id: 987654321, first_name: 'Hotel Manager', type: 'private' } } }],
+        }),
+      };
+    }
+    if (url.includes('api.telegram.org')) {
+      const body = JSON.parse(options.body);
+      tgCalls.push({ url, body });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, result: { message_id: 501 + tgCalls.length } }),
+      };
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  // Sunday 2026-12-20 07:50 IST (Room 6 responsible)
+  const ctx = await startTestServer({ istIso: '2026-12-20T07:50:00+05:30', fetchImpl: mockFetch });
+  try {
+    const login = await ctx.api('/api/admin/login', {
+      method: 'POST',
+      body: { email: 'admin@bpchmt.edu', password: 'TestAdminPassword!23' },
+    });
+    const token = login.data.token;
+
+    const detectRes = await ctx.api('/api/admin/telegram/detect-chat', {
+      method: 'POST',
+      token,
+      body: { bot_token: '12345:MOCK_TG_TOKEN' },
+    });
+    assert.equal(detectRes.status, 200);
+    assert.equal(detectRes.data.chatId, '987654321');
+
+    const saveRes = await ctx.api('/api/admin/settings', {
+      method: 'PUT',
+      token,
+      body: {
+        telegram_bot_token: '12345:MOCK_TG_TOKEN',
+        telegram_chat_id: detectRes.data.chatId,
+        telegram_enabled: true,
+      },
+    });
+    assert.equal(saveRes.status, 200);
+    assert.equal(saveRes.data.telegram.hasBotToken, true);
+    assert.equal(saveRes.data.telegram.isConfigured, true);
+    assert.equal(saveRes.data.telegram.botToken, undefined);
+
+    const auditCheck = await ctx.api('/api/admin/audit-logs', { token });
+    assert.ok(!JSON.stringify(auditCheck.data).includes('MOCK_TG_TOKEN'));
+
+    const subRes = await ctx.api('/api/submissions', {
+      method: 'POST',
+      body: {
+        hostel: 'boys',
+        room_number: 'Room 6',
+        representative_name: 'Sagar',
+        meal_type: 'lunch',
+        students: [{ student_name: 'Deepak', meal_preference: 'veg' }],
+      },
+    });
+    assert.equal(subRes.status, 201);
+    assert.equal(tgCalls.length, 0);
+
+    ctx.setNow('2026-12-20T08:00:00+05:30');
+    const tick = await ctx.scheduler.runTick();
+    assert.equal(tick.actions.length, 1);
+    assert.equal(tick.actions[0].telegramStatus, 'sent');
+    assert.equal(tgCalls.length, 1);
+    assert.match(tgCalls[0].body.text, /BPCHMT\nDAILY HOSTEL MEAL REPORT/);
+    assert.match(tgCalls[0].body.text, /1\. Deepak – Veg/);
+
+    const dupRetry = await ctx.api(`/api/admin/reports/${tick.actions[0].reportId}/retry-telegram`, {
+      method: 'POST',
+      token,
+    });
+    assert.equal(dupRetry.status, 409);
+    assert.equal(tgCalls.length, 1);
+  } finally {
+    await ctx.close();
+  }
+});

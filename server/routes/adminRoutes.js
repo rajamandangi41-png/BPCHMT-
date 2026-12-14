@@ -42,6 +42,9 @@ const SettingsUpdateSchema = z.object({
   whatsapp_template_name: z.string().trim().max(100).optional(),
   whatsapp_template_lang: z.string().trim().max(16).optional(),
   scheduler_enabled: z.boolean().optional(),
+  telegram_bot_token: z.string().trim().max(200).optional(),
+  telegram_chat_id: z.string().trim().max(60).optional(),
+  telegram_enabled: z.boolean().optional(),
 });
 
 export function createAdminRoutes({
@@ -52,6 +55,7 @@ export function createAdminRoutes({
   loginLimiter,
   reportService,
   whatsappService,
+  telegramService,
   scheduler,
 }) {
   const router = express.Router();
@@ -110,6 +114,8 @@ export function createAdminRoutes({
       const reports = await repo.listMealReports({ report_date: selectedDate, limit: 10 });
       const whatsappLogs = await repo.listWhatsappLogs({ limit: 40 });
       const whatsappStatus = await whatsappService.getPublicStatus();
+      const telegramLogs = telegramService ? await telegramService.listLogs({ limit: 40 }) : [];
+      const telegramStatus = telegramService ? await telegramService.getPublicStatus() : null;
 
       const buildMealOverview = (mealType) => {
         const subs = submissions.filter((s) => s.meal_type === mealType);
@@ -128,6 +134,9 @@ export function createAdminRoutes({
         const report = reports.find((r) => r.meal_type === mealType) || null;
         const latestWhatsappLog = report
           ? whatsappLogs.find((l) => l.report_id === report.id) || null
+          : null;
+        const latestTelegramLog = report
+          ? telegramLogs.find((l) => l.report_id === report.id) || null
           : null;
 
         return {
@@ -148,6 +157,7 @@ export function createAdminRoutes({
           grandTotal: boysVeg + boysNonVeg + girlsVeg + girlsNonVeg,
           report: report ? { ...report, generated_at_ist: formatISTTimestamp(report.generated_at) } : null,
           latestWhatsappLog,
+          latestTelegramLog,
         };
       };
 
@@ -164,6 +174,7 @@ export function createAdminRoutes({
           submitted_at_ist: formatISTTimestamp(s.submitted_at),
         })),
         whatsappStatus,
+        telegramStatus,
         schedulerStatus: scheduler.getStatus(),
       });
     } catch (err) {
@@ -284,6 +295,7 @@ export function createAdminRoutes({
           meal_type,
           grand_total: result.report?.grand_total,
           whatsapp_status: result.whatsapp?.status,
+          telegram_status: result.telegram?.status,
         },
         reason: 'Manual report generation by admin',
       });
@@ -295,6 +307,7 @@ export function createAdminRoutes({
           generated_at_ist: formatISTTimestamp(result.report?.generated_at),
         },
         whatsapp: result.whatsapp,
+        telegram: result.telegram,
       });
     } catch (err) {
       return next(err);
@@ -331,6 +344,46 @@ export function createAdminRoutes({
             : result.status === 'skipped_unconfigured'
             ? 'WhatsApp Cloud API credentials or manager phone are not configured.'
             : `WhatsApp delivery failed: ${result.error}`,
+        result,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post('/reports/:id/retry-telegram', async (req, res, next) => {
+    try {
+      if (!telegramService) {
+        return res.status(503).json({ error: 'Telegram service is not enabled.' });
+      }
+      const report = await repo.getMealReportById(req.params.id);
+      if (!report) {
+        return res.status(404).json({ error: 'Meal report not found.' });
+      }
+      const result = await telegramService.sendReport(report, { isRetry: true });
+
+      await repo.createAuditLog({
+        admin_id: req.admin.id,
+        admin_email: req.admin.email,
+        action: 'RETRY_TELEGRAM_DELIVERY',
+        entity_type: 'meal_report',
+        entity_id: report.id,
+        before_data: null,
+        after_data: { status: result.status, error: result.error || null },
+        reason: 'Manual Telegram delivery triggered by admin',
+      });
+
+      if (result.status === 'already_sent') {
+        return res.status(409).json({ error: result.message, result });
+      }
+
+      return res.json({
+        message:
+          result.status === 'sent'
+            ? 'Report delivered to Telegram.'
+            : result.status === 'skipped_unconfigured'
+            ? 'Telegram Bot Token or Chat ID is not configured yet.'
+            : `Telegram delivery failed: ${result.error}`,
         result,
       });
     } catch (err) {
@@ -410,6 +463,41 @@ export function createAdminRoutes({
     }
   });
 
+  router.get('/telegram-logs', async (req, res, next) => {
+    try {
+      const logs = telegramService
+        ? await telegramService.listLogs({
+            report_id: req.query.report_id || undefined,
+            limit: Math.min(Number(req.query.limit || 50), 100),
+          })
+        : [];
+      res.json({ logs });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/telegram/detect-chat', async (req, res) => {
+    try {
+      const token = String(req.body?.bot_token || '').trim();
+      const detected = await telegramService.detectLatestChatId(token);
+      res.json(detected);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.post('/telegram/test', async (req, res) => {
+    try {
+      const botToken = String(req.body?.bot_token || '').trim();
+      const chatId = String(req.body?.chat_id || '').trim();
+      const result = await telegramService.sendTestMessage({ botToken, chatId });
+      res.json({ message: 'Test message delivered to Telegram!', ...result });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
   router.get('/audit-logs', async (req, res, next) => {
     try {
       const logs = await repo.listAuditLogs({
@@ -429,6 +517,7 @@ export function createAdminRoutes({
   router.get('/settings', async (_req, res, next) => {
     try {
       const whatsappStatus = await whatsappService.getPublicStatus();
+      const telegramStatus = telegramService ? await telegramService.getPublicStatus() : null;
       const allSettings = await repo.getAllSettings();
       const schedulerEnabled =
         allSettings.scheduler_enabled?.value?.enabled !== undefined
@@ -437,6 +526,7 @@ export function createAdminRoutes({
 
       res.json({
         whatsapp: whatsappStatus,
+        telegram: telegramStatus,
         schedulerEnabled,
         schedulerStatus: scheduler.getStatus(),
         storageMode: repo.mode,
@@ -476,10 +566,20 @@ export function createAdminRoutes({
       if (data.scheduler_enabled !== undefined) {
         await repo.upsertSetting('scheduler_enabled', { enabled: data.scheduler_enabled });
       }
+      if (data.telegram_bot_token !== undefined && data.telegram_bot_token !== '') {
+        await repo.upsertSetting('telegram_bot_token', { token: data.telegram_bot_token });
+      }
+      if (data.telegram_chat_id !== undefined) {
+        await repo.upsertSetting('telegram_chat_id', { chatId: data.telegram_chat_id });
+      }
+      if (data.telegram_enabled !== undefined) {
+        await repo.upsertSetting('telegram_enabled', { enabled: data.telegram_enabled });
+      }
 
       const sanitizedAuditData = {
         ...data,
         whatsapp_access_token: data.whatsapp_access_token ? '***updated***' : undefined,
+        telegram_bot_token: data.telegram_bot_token ? '***updated***' : undefined,
       };
 
       await repo.createAuditLog({
@@ -490,10 +590,11 @@ export function createAdminRoutes({
         entity_id: null,
         before_data: null,
         after_data: sanitizedAuditData,
-        reason: 'Updated system & WhatsApp configuration',
+        reason: 'Updated system, Telegram & WhatsApp configuration',
       });
 
       const whatsappStatus = await whatsappService.getPublicStatus();
+      const telegramStatus = telegramService ? await telegramService.getPublicStatus() : null;
       const allSettings = await repo.getAllSettings();
       const schedulerEnabled =
         allSettings.scheduler_enabled?.value?.enabled !== undefined
@@ -503,6 +604,7 @@ export function createAdminRoutes({
       return res.json({
         message: 'Settings saved successfully.',
         whatsapp: whatsappStatus,
+        telegram: telegramStatus,
         schedulerEnabled,
       });
     } catch (err) {

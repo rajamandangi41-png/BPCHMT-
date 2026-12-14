@@ -1,14 +1,15 @@
 import { buildCombinedMealReport } from '../utils/reportFormatter.js';
 
 export class ReportService {
-  constructor({ repo, whatsappService }) {
+  constructor({ repo, whatsappService, telegramService = null }) {
     this.repo = repo;
     this.whatsappService = whatsappService;
+    this.telegramService = telegramService;
     this._inFlight = new Set();
   }
 
   /**
-   * Generates a combined Boys + Girls report for (reportDate, mealType) and dispatches to WhatsApp once.
+   * Generates a combined Boys + Girls report for (reportDate, mealType) and dispatches to WhatsApp & Telegram once.
    * Safe against concurrent calls and duplicate executions.
    */
   async generateAndDeliver({
@@ -32,6 +33,7 @@ export class ReportService {
           report: existing,
           created: false,
           whatsapp: { status: 'already_processed', skipped: true },
+          telegram: { status: 'already_processed', skipped: true },
         };
       }
 
@@ -56,11 +58,15 @@ export class ReportService {
       );
 
       let whatsappResult = null;
+      let telegramResult = null;
       if (sendWhatsapp) {
         whatsappResult = await this.whatsappService.sendReport(report, { isRetry: false });
+        if (this.telegramService) {
+          telegramResult = await this.telegramService.sendReport(report, { isRetry: false });
+        }
       }
 
-      return { report, created, whatsapp: whatsappResult };
+      return { report, created, whatsapp: whatsappResult, telegram: telegramResult };
     } finally {
       this._inFlight.delete(lockKey);
     }

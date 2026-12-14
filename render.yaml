@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: bpchmt-hostel-meal-management
+    runtime: node
+    plan: starter
+    buildCommand: pnpm install --no-frozen-lockfile && pnpm build
+    startCommand: pnpm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: STORAGE_MODE
+        value: supabase
+      - key: TIMEZONE
+        value: Asia/Kolkata
+      - key: ENABLE_SCHEDULER
+        value: "true"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_MANAGER_PHONE
+        sync: false
+      - key: WHATSAPP_USE_TEMPLATE
+        value: "false"
+      - key: WHATSAPP_TEMPLATE_NAME
+        value: hostel_meal_report
+      - key: WHATSAPP_TEMPLATE_LANG
+        value: en

@@ -1,17 +1,28 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { CheckCircle2, Database, MessageSquare, Save, Settings } from 'lucide-react';
+import { CheckCircle2, Database, MessageSquare, Save, Send, Settings, Sparkles } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function SettingsPage() {
   const { isAuthenticated, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
+
+  // Telegram state
+  const [telegramToken, setTelegramToken] = useState('');
+  const [hasTelegramToken, setHasTelegramToken] = useState(false);
+  const [telegramChatId, setTelegramChatId] = useState('');
+  const [telegramEnabled, setTelegramEnabled] = useState(true);
+  const [detectingChat, setDetectingChat] = useState(false);
+  const [testingTelegram, setTestingTelegram] = useState(false);
+
+  // WhatsApp & Scheduler state
   const [managerPhone, setManagerPhone] = useState('');
   const [useTemplate, setUseTemplate] = useState(false);
   const [templateName, setTemplateName] = useState('hostel_meal_report');
   const [templateLang, setTemplateLang] = useState('en');
   const [schedulerEnabled, setSchedulerEnabled] = useState(true);
+
   const [meta, setMeta] = useState(null);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
@@ -26,6 +37,9 @@ export default function SettingsPage() {
         setUseTemplate(Boolean(res.whatsapp?.useTemplate));
         setTemplateName(res.whatsapp?.templateName || 'hostel_meal_report');
         setTemplateLang(res.whatsapp?.templateLang || 'en');
+        setHasTelegramToken(Boolean(res.telegram?.hasBotToken));
+        setTelegramChatId(res.telegram?.chatId || '');
+        setTelegramEnabled(res.telegram?.enabled !== false);
         setSchedulerEnabled(Boolean(res.schedulerEnabled));
         setMeta(res);
       })
@@ -46,19 +60,60 @@ export default function SettingsPage() {
     setSavedMsg('');
     setError('');
     try {
-      const res = await api.adminUpdateSettings({
+      const payload = {
         manager_whatsapp_number: managerPhone,
         whatsapp_use_template: useTemplate,
         whatsapp_template_name: templateName,
         whatsapp_template_lang: templateLang,
         scheduler_enabled: schedulerEnabled,
-      });
+        telegram_chat_id: telegramChatId,
+        telegram_enabled: telegramEnabled,
+      };
+      if (telegramToken.trim()) {
+        payload.telegram_bot_token = telegramToken.trim();
+      }
+      const res = await api.adminUpdateSettings(payload);
       setManagerPhone(res.whatsapp?.managerPhone || '');
+      setHasTelegramToken(Boolean(res.telegram?.hasBotToken));
+      setTelegramChatId(res.telegram?.chatId || '');
+      setTelegramToken('');
       setSavedMsg('Configuration saved.');
     } catch (err) {
       setError(err.message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDetectChatId = async () => {
+    setError('');
+    setSavedMsg('');
+    setDetectingChat(true);
+    try {
+      const res = await api.adminDetectTelegramChat(telegramToken.trim());
+      setTelegramChatId(res.chatId);
+      setSavedMsg(`Detected ${res.title} (Chat ID: ${res.chatId}). Tap Save Configuration below.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDetectingChat(false);
+    }
+  };
+
+  const handleTestTelegram = async () => {
+    setError('');
+    setSavedMsg('');
+    setTestingTelegram(true);
+    try {
+      const res = await api.adminTestTelegram({
+        bot_token: telegramToken.trim(),
+        chat_id: telegramChatId.trim(),
+      });
+      setSavedMsg(res.message || 'Test message delivered to Telegram!');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setTestingTelegram(false);
     }
   };
 
@@ -68,40 +123,123 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm space-y-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-            <Settings className="w-4 h-4" />
+      <form onSubmit={handleSave} className="space-y-4">
+        <div className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm space-y-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+              <Settings className="w-4 h-4" />
+            </div>
+            <div>
+              <h1 className="text-lg font-extrabold text-slate-900">System Settings</h1>
+              <p className="text-xs text-slate-500">Telegram, WhatsApp &amp; IST scheduler</p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-lg font-extrabold text-slate-900">System Settings</h1>
-            <p className="text-xs text-slate-500">WhatsApp &amp; automated IST scheduler</p>
-          </div>
+
+          {savedMsg && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs font-semibold text-emerald-800 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{savedMsg}</span>
+            </div>
+          )}
+          {error && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs font-semibold text-rose-800">
+              {error}
+            </div>
+          )}
         </div>
 
-        {savedMsg && (
-          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs font-semibold text-emerald-800 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            {savedMsg}
-          </div>
-        )}
-        {error && (
-          <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs font-semibold text-rose-800">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSave} className="space-y-3.5">
-          <div className="bg-slate-50 rounded-xl border border-slate-200 p-3.5 space-y-1 text-xs">
-            <div className="flex items-center gap-1.5 font-bold text-slate-800">
-              <MessageSquare className="w-3.5 h-3.5 text-emerald-700" />
-              WhatsApp Cloud API Status
+        {/* Free Automatic Telegram Bot Card */}
+        <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Send className="w-4 h-4 text-emerald-700" />
+              <h2 className="text-sm font-extrabold text-slate-900">Telegram Auto-Reports (Free)</h2>
             </div>
-            <p className="text-slate-600">
-              Phone ID: <b>{meta?.whatsapp?.hasPhoneNumberId ? 'Configured' : 'Not set'}</b> • Token:{' '}
-              <b>{meta?.whatsapp?.hasAccessToken ? 'Configured' : 'Not set'}</b>
-            </p>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                hasTelegramToken && telegramChatId
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {hasTelegramToken && telegramChatId ? 'READY' : 'SETUP'}
+            </span>
           </div>
+
+          <div className="bg-emerald-50/80 border border-emerald-100 rounded-xl p-3 text-[11px] text-emerald-950 space-y-1">
+            <p className="font-bold">2-Minute Setup:</p>
+            <p>1. Open Telegram → search <b>@BotFather</b> → send <b>/newbot</b> → copy the token.</p>
+            <p>2. Open your new bot (or add it to your hostel group) and send <b>Hi</b>.</p>
+            <p>3. Paste the token below and tap <b>Auto-Detect Chat ID</b>, then <b>Save</b>.</p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Telegram Bot Token {hasTelegramToken && <span className="text-emerald-700">(Saved on server)</span>}
+            </label>
+            <input
+              type="password"
+              value={telegramToken}
+              onChange={(e) => setTelegramToken(e.target.value)}
+              placeholder={hasTelegramToken ? 'Leave blank to keep saved token' : '123456789:ABCdef...'}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Telegram Chat ID (Manager or Group)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={telegramChatId}
+                onChange={(e) => setTelegramChatId(e.target.value)}
+                placeholder="e.g. 987654321 or -100..."
+                className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3.5 py-2.5 text-base"
+              />
+              <button
+                type="button"
+                onClick={handleDetectChatId}
+                disabled={detectingChat}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-extrabold shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {detectingChat ? '...' : 'Auto-Detect'}
+              </button>
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200">
+            <span className="text-xs font-bold text-slate-800">Enable Telegram Delivery</span>
+            <input
+              type="checkbox"
+              checked={telegramEnabled}
+              onChange={(e) => setTelegramEnabled(e.target.checked)}
+              className="w-5 h-5 accent-emerald-700"
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={handleTestTelegram}
+            disabled={testingTelegram}
+            className="w-full py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-extrabold"
+          >
+            {testingTelegram ? 'Sending Test...' : 'Send Test Telegram Message'}
+          </button>
+        </div>
+
+        {/* WhatsApp Cloud API Card */}
+        <div className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm space-y-3.5">
+          <div className="flex items-center gap-1.5 font-extrabold text-sm text-slate-900">
+            <MessageSquare className="w-4 h-4 text-emerald-700" />
+            WhatsApp Cloud API (Optional)
+          </div>
+          <p className="text-xs text-slate-600 bg-slate-50 rounded-xl p-3 border border-slate-200">
+            Phone ID: <b>{meta?.whatsapp?.hasPhoneNumberId ? 'Configured' : 'Not set'}</b> • Token:{' '}
+            <b>{meta?.whatsapp?.hasAccessToken ? 'Configured' : 'Not set'}</b>
+          </p>
 
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -173,8 +311,8 @@ export default function SettingsPage() {
             <Save className="w-4 h-4" />
             {saving ? 'Saving...' : 'Save Configuration'}
           </button>
-        </form>
-      </div>
+        </div>
+      </form>
 
       <div className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm space-y-1.5 text-xs">
         <div className="flex items-center gap-1.5 font-extrabold text-slate-900">

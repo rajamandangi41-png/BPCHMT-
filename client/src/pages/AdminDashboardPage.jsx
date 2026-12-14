@@ -25,6 +25,7 @@ export default function AdminDashboardPage() {
   const [selectedDate, setSelectedDate] = useState('');
   const [overview, setOverview] = useState(null);
   const [whatsappLogs, setWhatsappLogs] = useState([]);
+  const [telegramLogs, setTelegramLogs] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [activeTab, setActiveTab] = useState('submissions');
   const [hostelFilter, setHostelFilter] = useState('all');
@@ -49,9 +50,10 @@ export default function AdminDashboardPage() {
     setLoading(true);
     setErrorMsg('');
     try {
-      const [ov, wLogs, aLogs] = await Promise.all([
+      const [ov, wLogs, tLogs, aLogs] = await Promise.all([
         api.adminOverview(dateOverride),
         api.adminGetWhatsappLogs(),
+        api.adminGetTelegramLogs(),
         api.adminGetAuditLogs(),
       ]);
       setOverview(ov);
@@ -59,6 +61,7 @@ export default function AdminDashboardPage() {
         setSelectedDate(ov.selectedDate);
       }
       setWhatsappLogs(wLogs.logs || []);
+      setTelegramLogs(tLogs.logs || []);
       setAuditLogs(aLogs.logs || []);
     } catch (err) {
       setErrorMsg(err.message || 'Failed to load admin overview.');
@@ -91,8 +94,20 @@ export default function AdminDashboardPage() {
         send_whatsapp: true,
       });
       setBannerMsg(
-        `${mealType.toUpperCase()} report generated (${res.report?.grand_total} meals). WhatsApp: ${res.whatsapp?.status || 'done'}.`
+        `${mealType.toUpperCase()} report generated (${res.report?.grand_total} meals). Telegram: ${res.telegram?.status || 'n/a'} • WhatsApp: ${res.whatsapp?.status || 'done'}.`
       );
+      await loadAll(selectedDate);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  };
+
+  const handleRetryTelegram = async (reportId) => {
+    setBannerMsg('');
+    setErrorMsg('');
+    try {
+      const res = await api.adminRetryTelegram(reportId);
+      setBannerMsg(res.message || 'Telegram delivery processed.');
       await loadAll(selectedDate);
     } catch (err) {
       setErrorMsg(err.message);
@@ -304,6 +319,12 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
                 <div className="flex justify-between">
+                  <span className="text-slate-500">Telegram:</span>
+                  <span className="font-bold text-slate-800">
+                    {m.latestTelegramLog ? m.latestTelegramLog.status.toUpperCase() : 'Not sent'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
                   <span className="text-slate-500">WhatsApp:</span>
                   <span className="font-bold text-slate-800">
                     {m.latestWhatsappLog ? m.latestWhatsappLog.status.toUpperCase() : 'Not sent'}
@@ -330,6 +351,16 @@ export default function AdminDashboardPage() {
                       <Download className="w-3.5 h-3.5" />
                       PDF
                     </button>
+                    {m.latestTelegramLog?.status !== 'sent' && (
+                      <button
+                        type="button"
+                        onClick={() => handleRetryTelegram(m.report.id)}
+                        className="inline-flex items-center justify-center gap-1 py-2.5 px-3 rounded-xl bg-emerald-100 text-emerald-900 text-xs font-bold"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        Telegram
+                      </button>
+                    )}
                     {m.latestWhatsappLog?.status !== 'sent' && (
                       <button
                         type="button"
@@ -351,6 +382,7 @@ export default function AdminDashboardPage() {
       <div className="flex gap-2 overflow-x-auto pb-1">
         {[
           { id: 'submissions', label: 'Submissions', icon: FileText },
+          { id: 'telegram', label: 'Telegram', icon: Send },
           { id: 'whatsapp', label: 'WhatsApp', icon: MessageSquare },
           { id: 'scheduler', label: 'Scheduler', icon: Activity },
           { id: 'audit', label: 'Audit Logs', icon: History },
@@ -467,6 +499,49 @@ export default function AdminDashboardPage() {
             )}
           </>
         )}
+
+        {activeTab === 'telegram' &&
+          (telegramLogs.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+              No Telegram delivery logs yet. Configure your bot in Settings.
+            </div>
+          ) : (
+            telegramLogs.map((log) => (
+              <div key={log.id} className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full font-bold ${
+                      log.status === 'sent'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : log.status === 'failed'
+                        ? 'bg-rose-100 text-rose-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {log.status.toUpperCase()}
+                  </span>
+                  <span className="text-[11px] text-slate-400">{log.created_at_ist}</span>
+                </div>
+                <p className="text-slate-700">
+                  Chat ID: <span className="font-bold">{log.chat_id || 'Not set'}</span>
+                </p>
+                {(log.provider_message_id || log.error_message) && (
+                  <p className="text-[11px] text-slate-500 break-words">
+                    {log.provider_message_id ? `Message ID: ${log.provider_message_id}` : log.error_message}
+                  </p>
+                )}
+                {log.status !== 'sent' && (
+                  <button
+                    type="button"
+                    onClick={() => handleRetryTelegram(log.report_id)}
+                    className="w-full py-2 rounded-xl bg-emerald-700 text-white font-bold text-xs"
+                  >
+                    Retry Telegram Delivery
+                  </button>
+                )}
+              </div>
+            ))
+          ))}
 
         {activeTab === 'whatsapp' &&
           (whatsappLogs.length === 0 ? (

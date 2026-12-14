@@ -34,8 +34,11 @@ export class WhatsappService {
     const templateLang =
       templateLangSetting !== undefined ? String(templateLangSetting) : this.config.whatsapp.templateLang;
 
-    const phoneNumberId = this.config.whatsapp.phoneNumberId || '';
-    const accessToken = this.config.whatsapp.accessToken || '';
+    const phoneNumberIdSetting = settings.whatsapp_phone_number_id?.value?.id;
+    const accessTokenSetting = settings.whatsapp_access_token?.value?.token;
+
+    const phoneNumberId = String(phoneNumberIdSetting || this.config.whatsapp.phoneNumberId || '').trim();
+    const accessToken = String(accessTokenSetting || this.config.whatsapp.accessToken || '').trim();
     const apiVersion = this.config.whatsapp.apiVersion || 'v21.0';
 
     const isConfigured = Boolean(phoneNumberId && accessToken && managerPhone);
@@ -58,12 +61,63 @@ export class WhatsappService {
     return {
       isConfigured: eff.isConfigured,
       hasPhoneNumberId: Boolean(eff.phoneNumberId),
+      phoneNumberId: eff.phoneNumberId,
       hasAccessToken: eff.hasAccessToken,
       managerPhone: eff.managerPhone,
       useTemplate: eff.useTemplate,
       templateName: eff.templateName,
       templateLang: eff.templateLang,
       apiVersion: eff.apiVersion,
+    };
+  }
+
+  async sendTestMessage({ phoneNumberId: overrideId, accessToken: overrideToken, managerPhone: overridePhone } = {}) {
+    const eff = await this.getEffectiveConfig();
+    const phoneNumberId = String(overrideId || eff.phoneNumberId || '').trim();
+    const accessToken = String(overrideToken || eff.accessToken || '').trim();
+    const managerPhone = normalizePhoneNumber(overridePhone || eff.managerPhone);
+
+    if (!phoneNumberId || !accessToken || !managerPhone) {
+      throw new Error('Phone Number ID, Access Token, and Manager WhatsApp Number are all required.');
+    }
+
+    const endpoint = `https://graph.facebook.com/${eff.apiVersion}/${phoneNumberId}/messages`;
+    const body = eff.useTemplate
+      ? {
+          messaging_product: 'whatsapp',
+          to: managerPhone,
+          type: 'template',
+          template: { name: 'hello_world', language: { code: 'en_US' } },
+        }
+      : {
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: managerPhone,
+          type: 'text',
+          text: {
+            preview_url: false,
+            body: 'BPCHMT Hostel Meal Management connected! Daily Lunch (8:00 AM IST) and Dinner (4:00 PM IST) reports will arrive here.',
+          },
+        };
+
+    const response = await this.fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(body),
+    });
+
+    const responseJson = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const errMsg = responseJson?.error?.message || `WhatsApp Cloud API returned HTTP ${response.status}`;
+      throw new Error(errMsg);
+    }
+
+    return {
+      ok: true,
+      messageId: responseJson?.messages?.[0]?.id || null,
     };
   }
 

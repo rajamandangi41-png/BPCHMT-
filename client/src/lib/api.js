@@ -92,14 +92,9 @@ export const api = {
     request('/api/admin/reports/generate', { method: 'POST', body: payload, auth: true }),
   adminRetryWhatsapp: (reportId) =>
     request(`/api/admin/reports/${reportId}/retry-whatsapp`, { method: 'POST', auth: true }),
-  adminRetryTelegram: (reportId) =>
-    request(`/api/admin/reports/${reportId}/retry-telegram`, { method: 'POST', auth: true }),
   adminGetWhatsappLogs: () => request('/api/admin/whatsapp-logs', { auth: true }),
-  adminGetTelegramLogs: () => request('/api/admin/telegram-logs', { auth: true }),
-  adminDetectTelegramChat: (bot_token) =>
-    request('/api/admin/telegram/detect-chat', { method: 'POST', body: { bot_token }, auth: true }),
-  adminTestTelegram: (payload) =>
-    request('/api/admin/telegram/test', { method: 'POST', body: payload, auth: true }),
+  adminTestWhatsapp: (payload) =>
+    request('/api/admin/whatsapp/test', { method: 'POST', body: payload, auth: true }),
   adminGetAuditLogs: () => request('/api/admin/audit-logs', { auth: true }),
   adminGetSettings: () => request('/api/admin/settings', { auth: true }),
   adminUpdateSettings: (payload) =>

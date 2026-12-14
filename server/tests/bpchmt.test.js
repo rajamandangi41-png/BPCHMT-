@@ -492,32 +492,17 @@ test('9 & 10: Admin protection, audit logging on edit/delete, PDF & Excel export
   }
 });
 
-test('11: Free Telegram Bot automated delivery, auto-detect chat, retry, and duplicate protection', async () => {
-  const tgCalls = [];
+test('11: Admin UI WhatsApp Cloud API settings storage, token redaction, and test message', async () => {
+  const waCalls = [];
   const mockFetch = async (url, options) => {
-    if (url.includes('/getUpdates')) {
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          ok: true,
-          result: [{ message: { chat: { id: 987654321, first_name: 'Hotel Manager', type: 'private' } } }],
-        }),
-      };
-    }
-    if (url.includes('api.telegram.org')) {
-      const body = JSON.parse(options.body);
-      tgCalls.push({ url, body });
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ ok: true, result: { message_id: 501 + tgCalls.length } }),
-      };
-    }
-    throw new Error(`Unexpected fetch: ${url}`);
+    waCalls.push({ url, body: JSON.parse(options.body), auth: options.headers.Authorization });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ messages: [{ id: 'wamid.settings.test.1' }] }),
+    };
   };
 
-  // Sunday 2026-12-20 07:50 IST (Room 6 responsible)
   const ctx = await startTestServer({ istIso: '2026-12-20T07:50:00+05:30', fetchImpl: mockFetch });
   try {
     const login = await ctx.api('/api/admin/login', {
@@ -526,63 +511,35 @@ test('11: Free Telegram Bot automated delivery, auto-detect chat, retry, and dup
     });
     const token = login.data.token;
 
-    // Auto-detect Telegram Chat ID using bot token
-    const detectRes = await ctx.api('/api/admin/telegram/detect-chat', {
-      method: 'POST',
-      token,
-      body: { bot_token: '12345:MOCK_TG_TOKEN' },
-    });
-    assert.equal(detectRes.status, 200);
-    assert.equal(detectRes.data.chatId, '987654321');
-
-    // Save bot token & chat ID in settings (verify token is NOT leaked in GET /settings or audit logs)
+    // Save WhatsApp Cloud API settings via Admin UI endpoint (token must never be echoed back or logged)
     const saveRes = await ctx.api('/api/admin/settings', {
       method: 'PUT',
       token,
       body: {
-        telegram_bot_token: '12345:MOCK_TG_TOKEN',
-        telegram_chat_id: detectRes.data.chatId,
-        telegram_enabled: true,
+        manager_whatsapp_number: '9876543210',
+        whatsapp_phone_number_id: '1621833654347868',
+        whatsapp_access_token: 'EAA_SECRET_UI_TOKEN',
       },
     });
     assert.equal(saveRes.status, 200);
-    assert.equal(saveRes.data.telegram.hasBotToken, true);
-    assert.equal(saveRes.data.telegram.isConfigured, true);
-    assert.equal(saveRes.data.telegram.botToken, undefined);
+    assert.equal(saveRes.data.whatsapp.hasPhoneNumberId, true);
+    assert.equal(saveRes.data.whatsapp.hasAccessToken, true);
+    assert.equal(saveRes.data.whatsapp.isConfigured, true);
+    assert.equal(saveRes.data.whatsapp.accessToken, undefined);
 
     const auditCheck = await ctx.api('/api/admin/audit-logs', { token });
-    assert.ok(!JSON.stringify(auditCheck.data).includes('MOCK_TG_TOKEN'));
+    assert.ok(!JSON.stringify(auditCheck.data).includes('EAA_SECRET_UI_TOKEN'));
 
-    // Submit Lunch list before 8:00 AM IST
-    const subRes = await ctx.api('/api/submissions', {
-      method: 'POST',
-      body: {
-        hostel: 'boys',
-        room_number: 'Room 6',
-        representative_name: 'Sagar',
-        meal_type: 'lunch',
-        students: [{ student_name: 'Deepak', meal_preference: 'veg' }],
-      },
-    });
-    assert.equal(subRes.status, 201);
-    assert.equal(tgCalls.length, 0);
-
-    // Trigger 08:00 AM IST deadline -> Telegram report delivered automatically!
-    ctx.setNow('2026-12-20T08:00:00+05:30');
-    const tick = await ctx.scheduler.runTick();
-    assert.equal(tick.actions.length, 1);
-    assert.equal(tick.actions[0].telegramStatus, 'sent');
-    assert.equal(tgCalls.length, 1);
-    assert.match(tgCalls[0].body.text, /BPCHMT\nDAILY HOSTEL MEAL REPORT/);
-    assert.match(tgCalls[0].body.text, /1\. Deepak – Veg/);
-
-    // Duplicate retry blocked with 409
-    const dupRetry = await ctx.api(`/api/admin/reports/${tick.actions[0].reportId}/retry-telegram`, {
+    // Trigger test WhatsApp message using stored DB credentials
+    const testRes = await ctx.api('/api/admin/whatsapp/test', {
       method: 'POST',
       token,
+      body: {},
     });
-    assert.equal(dupRetry.status, 409);
-    assert.equal(tgCalls.length, 1);
+    assert.equal(testRes.status, 200);
+    assert.equal(waCalls.length, 1);
+    assert.equal(waCalls[0].auth, 'Bearer EAA_SECRET_UI_TOKEN');
+    assert.equal(waCalls[0].body.to, '919876543210');
   } finally {
     await ctx.close();
   }

@@ -60,7 +60,6 @@ export class MealScheduler {
             generatedBy: isCatchup ? 'catchup' : 'scheduler',
             reportId: res.report?.id,
             whatsappStatus: res.whatsapp?.status,
-            telegramStatus: res.telegram?.status,
           });
           this._recordExecution(actions[actions.length - 1]);
         }
@@ -84,7 +83,6 @@ export class MealScheduler {
             generatedBy: isCatchup ? 'catchup' : 'scheduler',
             reportId: res.report?.id,
             whatsappStatus: res.whatsapp?.status,
-            telegramStatus: res.telegram?.status,
           });
           this._recordExecution(actions[actions.length - 1]);
         }

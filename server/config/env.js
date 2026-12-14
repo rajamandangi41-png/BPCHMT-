@@ -32,10 +32,6 @@ export function getConfig() {
       templateName: process.env.WHATSAPP_TEMPLATE_NAME || 'hostel_meal_report',
       templateLang: process.env.WHATSAPP_TEMPLATE_LANG || 'en',
     },
-    telegram: {
-      botToken: process.env.TELEGRAM_BOT_TOKEN || '',
-      chatId: process.env.TELEGRAM_CHAT_ID || '',
-    },
     enableScheduler: String(process.env.ENABLE_SCHEDULER || 'true').toLowerCase() !== 'false',
     schedulerPollIntervalMs: Number(process.env.SCHEDULER_POLL_INTERVAL_MS || 15000),
   };

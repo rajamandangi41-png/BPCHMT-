@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Download, FileText, RefreshCw, Send } from 'lucide-react';
+import { Check, Copy, Download, FileText, MessageCircle, RefreshCw, Send } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function DailyReportsPage() {
   const { isAuthenticated } = useAuth();
   const [reports, setReports] = useState([]);
+  const [managerPhone, setManagerPhone] = useState('');
   const [loading, setLoading] = useState(true);
   const [copiedId, setCopiedId] = useState(null);
   const [actionMsg, setActionMsg] = useState('');
@@ -15,6 +16,12 @@ export default function DailyReportsPage() {
     try {
       const res = await api.getReports({ limit: 30 });
       setReports(res.reports || []);
+      if (isAuthenticated) {
+        const settings = await api.adminGetSettings().catch(() => null);
+        if (settings?.whatsapp?.managerPhone) {
+          setManagerPhone(settings.whatsapp.managerPhone);
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -22,12 +29,17 @@ export default function DailyReportsPage() {
 
   useEffect(() => {
     loadReports();
-  }, []);
+  }, [isAuthenticated]);
 
   const handleCopy = async (report) => {
     await navigator.clipboard.writeText(report.report_text);
     setCopiedId(report.id);
     setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const buildWhatsappShareUrl = (reportText) => {
+    const encoded = encodeURIComponent(reportText);
+    return managerPhone ? `https://wa.me/${managerPhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
   };
 
   const handleDownloadPdf = async (report) => {
@@ -126,10 +138,20 @@ export default function DailyReportsPage() {
               </pre>
 
               <div className="p-3 bg-white border-t border-slate-100 flex flex-wrap gap-2">
+                <a
+                  href={buildWhatsappShareUrl(report.report_text)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold active:bg-emerald-700"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  Send on WhatsApp
+                </a>
+
                 <button
                   type="button"
                   onClick={() => handleCopy(report)}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700"
+                  className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700"
                 >
                   {copiedId === report.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedId === report.id ? 'Copied' : 'Copy'}
@@ -140,7 +162,7 @@ export default function DailyReportsPage() {
                     <button
                       type="button"
                       onClick={() => handleDownloadPdf(report)}
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                      className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl bg-emerald-800 text-white text-xs font-bold"
                     >
                       <Download className="w-3.5 h-3.5" />
                       PDF
@@ -148,10 +170,10 @@ export default function DailyReportsPage() {
                     <button
                       type="button"
                       onClick={() => handleRetryWhatsapp(report)}
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold ml-auto"
+                      className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold"
                     >
                       <Send className="w-3.5 h-3.5" />
-                      WhatsApp
+                      API Retry
                     </button>
                   </>
                 )}

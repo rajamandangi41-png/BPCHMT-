@@ -8,7 +8,6 @@ import { createRateLimiters, createRequireAdmin } from './middleware/auth.js';
 import { createPublicRoutes } from './routes/publicRoutes.js';
 import { createAdminRoutes } from './routes/adminRoutes.js';
 import { WhatsappService } from './services/whatsappService.js';
-import { TelegramService } from './services/telegramService.js';
 import { ReportService } from './services/reportService.js';
 import { MealScheduler } from './services/scheduler.js';
 
@@ -61,8 +60,7 @@ export function createApp({
   app.use(express.json({ limit: '1mb' }));
 
   const whatsappService = new WhatsappService({ repo, config, fetchImpl });
-  const telegramService = new TelegramService({ repo, config, fetchImpl });
-  const reportService = new ReportService({ repo, whatsappService, telegramService });
+  const reportService = new ReportService({ repo, whatsappService });
   const scheduler = new MealScheduler({
     repo,
     reportService,
@@ -87,7 +85,6 @@ export function createApp({
       loginLimiter,
       reportService,
       whatsappService,
-      telegramService,
       scheduler,
     })
   );
@@ -114,5 +111,5 @@ export function createApp({
     });
   });
 
-  return { app, scheduler, reportService, whatsappService, telegramService };
+  return { app, scheduler, reportService, whatsappService };
 }
